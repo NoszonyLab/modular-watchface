@@ -14,16 +14,15 @@ three-hour forecast — with a few changes:
 
 ![Modular 24h on a Galaxy Watch 4](docs/screenshot.png)
 
-## Tested on
+## Compatibility
 
 | | |
 |---|---|
 | Watch | Samsung Galaxy Watch 4 (SM-R870), round 450×450 AMOLED |
 | Software | One UI 6 Watch, Wear OS 5 (Android 14, API 34) |
-| WFF runtime | `com.samsung.wear.watchface.runtime` 2.0.00.32 (supports WFF up to v2) |
 
-It should work on other Wear OS 5+ watches with a WFF v2 runtime, but the default
-complication providers (see below) are Samsung apps; on other watches those slots
+On other Wear OS 5+ watches with a WFF v2 runtime, note that the default
+complication providers (see below) are Samsung apps; there those slots
 fall back to the system providers or stay empty until you pick a provider.
 
 ## Complications
