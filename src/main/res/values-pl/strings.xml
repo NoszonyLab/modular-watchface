@@ -3,4 +3,7 @@
   <string name="seconds_style_label">Sekundy</string>
   <string name="seconds_style_ring">Pierścień na krawędzi</string>
   <string name="seconds_style_digits">W godzinie (HH:mm:ss)</string>
+  <string name="hour_format_label">Format godziny</string>
+  <string name="hour_format_24h">24-godzinny</string>
+  <string name="hour_format_12h">12-godzinny (AM/PM)</string>
 </resources>

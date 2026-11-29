@@ -41,5 +41,14 @@ def render(char, name, width):
     print(f"{out.relative_to(ROOT)}  {width}x{CELL_H}")
 
 
+def blank(name, width):
+    """Empty cell for the characters that the 12 h fonts leave out."""
+    out = PNG_DIR / f"{name}.png"
+    subprocess.run(["magick", "-size", f"{width}x{CELL_H}", "xc:none", "-strip", f"PNG32:{out}"], check=True)
+    print(f"{out.relative_to(ROOT)}  {width}x{CELL_H}")
+
+
 for char, (name, width) in GLYPHS.items():
     render(char, name, width)
+blank("time_blank", DIGIT_W)
+blank("time_blank_colon", COLON_W)

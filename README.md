@@ -5,7 +5,7 @@ Wear OS watches, with a layout based on Samsung's "Digital Modular".
 
 ![Modular 24h](docs/screenshot.png)
 
-- 24-hour time
+- 24-hour time, or 12-hour with AM/PM (Customize → Hour format)
 - seconds as a ring at the edge, or as digits after the time (Customize → Seconds)
 - date, current weather with the feels-like temperature, forecast for the next three hours
 - four edge arcs and the feels-like slot, all editable

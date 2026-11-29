@@ -35,6 +35,10 @@ AOD_FONT = "time_thin"
 AOD_DIGIT_W = 68
 AOD_COLON_W = 24
 AOD_CELL_H = 96
+# The same font split in two for the 12 h AOD time, see ambient_clock_12h():
+# one has only the 0 drawn, the other everything but the 0.
+AOD_FONT_ZERO = "time_thin_zero"
+AOD_FONT_NO_ZERO = "time_thin_no_zero"
 DIM_TEXT = "#FFC4C9CC"
 
 
@@ -51,6 +55,10 @@ def polar(angle, r):
 
 def a(**attrs):
     return " ".join(f"{k}={quoteattr(str(v))}" for k, v in attrs.items())
+
+
+def shift_right(xml, n):
+    return "\n".join(" " * n + line for line in xml.split("\n"))
 
 
 # --- Complication slots -----------------------------------------------------
@@ -229,11 +237,14 @@ def bitmap_fonts():
     # AOD time digits, rendered by tools/make-time-glyphs.py. All ten digit
     # cells must have the same size, or Samsung's runtime refuses to offload
     # the clock ("DigitalClock does not have uniform atlas").
-    out.append(f'    <BitmapFont name="{AOD_FONT}">')
-    for d in range(10):
-        out.append(f'      <Character {a(name=d, resource=f"time_{d}", width=AOD_DIGIT_W, height=AOD_CELL_H)}/>')
-    out.append(f'      <Character {a(name=":", resource="time_colon", width=AOD_COLON_W, height=AOD_CELL_H)}/>')
-    out.append("    </BitmapFont>")
+    for name, drawn in ((AOD_FONT, "0123456789:"), (AOD_FONT_ZERO, "0"), (AOD_FONT_NO_ZERO, "123456789:")):
+        out.append(f'    <BitmapFont name="{name}">')
+        for d in range(10):
+            res = f"time_{d}" if str(d) in drawn else "time_blank"
+            out.append(f'      <Character {a(name=d, resource=res, width=AOD_DIGIT_W, height=AOD_CELL_H)}/>')
+        res = "time_colon" if ":" in drawn else "time_blank_colon"
+        out.append(f'      <Character {a(name=":", resource=res, width=AOD_COLON_W, height=AOD_CELL_H)}/>')
+        out.append("    </BitmapFont>")
     out.append("  </BitmapFonts>")
     return "\n".join(out)
 
@@ -350,6 +361,21 @@ SEC_SIZE = 50
 SEC_COLOR = "#FFA3ABB0"
 MAIN_DIGITS_SIZE = 92
 
+# --- Hour format (user option) ---------------------------------------------
+# "24h": 00 to 23 with a leading zero (default). "12h": 1 to 12 without one,
+# with an AM/PM marker in interactive mode.
+# The interactive clock depends on both options. It reads this one with a
+# Condition inside the seconds_style ListOption, because Samsung's runtime
+# (2.0.32) breaks on a ListConfiguration inside a ListOption: changing the
+# outer option adds the inner node to the map of all ListConfigurations while
+# the runtime iterates over that map, and nodes are never removed from it.
+HOUR_CONFIG = "hour_format"
+# With the seconds after it, a one-digit hour would leave the line far right
+# of centre, so the whole 12 h line moves left.
+DIGITS_12H_DX = -20
+AMPM_SIZE = 22
+AMPM_W, AMPM_H = 44, 32
+
 
 def user_configurations():
     return f"""  <UserConfigurations>
@@ -357,18 +383,27 @@ def user_configurations():
       <ListOption {a(id="ring", displayName="seconds_style_ring", screenReaderText="seconds_style_ring")}/>
       <ListOption {a(id="digits", displayName="seconds_style_digits", screenReaderText="seconds_style_digits")}/>
     </ListConfiguration>
+    <ListConfiguration {a(id=HOUR_CONFIG, displayName="hour_format_label", screenReaderText="hour_format_label", defaultValue="24h")}>
+      <ListOption {a(id="24h", displayName="hour_format_24h", screenReaderText="hour_format_24h")}/>
+      <ListOption {a(id="12h", displayName="hour_format_12h", screenReaderText="hour_format_12h")}/>
+    </ListConfiguration>
   </UserConfigurations>"""
 
 
-def clock_hhmm():
+def time_format(hour_format):
+    # "h" is the hour without a leading zero.
+    return dict(format="h:mm" if hour_format == "12" else "hh:mm", hourFormat=hour_format)
+
+
+def clock_hhmm(hour_format):
     return f"""        <DigitalClock {a(**TIME_BOX)}>
-          <TimeText {a(format="hh:mm", hourFormat="24", align="CENTER", x=0, y=0, width=TIME_BOX["width"], height=TIME_BOX["height"])}>
+          <TimeText {a(**time_format(hour_format), align="CENTER", x=0, y=0, width=TIME_BOX["width"], height=TIME_BOX["height"])}>
             <Font {a(family=FONT_LIGHT, size=108, color=TIME_COLOR)}/>
           </TimeText>
         </DigitalClock>"""
 
 
-def clock_hhmmss():
+def clock_hhmmss(hour_format):
     # HH:mm is right-aligned to a fixed edge and the seconds start just after
     # it. Text is vertically centred in its box, so with Outfit's metrics
     # (ascent 1.0, descent 0.26 em) the baseline sits 0.37 em below the box
@@ -377,8 +412,11 @@ def clock_hhmmss():
     split = 285                      # right edge of HH:mm in clock coordinates
     gap = 10
     sec_dy = round(0.37 * (MAIN_DIGITS_SIZE - SEC_SIZE))
-    return f"""        <DigitalClock {a(**TIME_BOX)}>
-          <TimeText {a(format="hh:mm", hourFormat="24", align="END", x=0, y=0, width=split, height=h)}>
+    box = dict(TIME_BOX)
+    if hour_format == "12":
+        box["x"] += DIGITS_12H_DX
+    return f"""        <DigitalClock {a(**box)}>
+          <TimeText {a(**time_format(hour_format), align="END", x=0, y=0, width=split, height=h)}>
             <Font {a(family=FONT_LIGHT, size=MAIN_DIGITS_SIZE, color=TIME_COLOR)}/>
           </TimeText>
           <TimeText {a(format="ss", align="START", x=split + gap, y=sec_dy, width=w - split - gap, height=h)}>
@@ -387,19 +425,59 @@ def clock_hhmmss():
         </DigitalClock>"""
 
 
+def ampm_marker(x, center_y):
+    def part(text):
+        return (f'            <PartText {a(x=x, y=round(center_y - AMPM_H / 2), width=AMPM_W, height=AMPM_H)}>\n'
+                f'              <Text align="START">\n'
+                f'                <Font {a(family=FONT_SEMI, size=AMPM_SIZE, color=DIM_TEXT)}>{text}</Font>\n'
+                f'              </Text>\n'
+                f'            </PartText>')
+    # Literal AM/PM: [AMPM_STRING] is localized and may be wider than the box.
+    return f"""        <Condition>
+          <Expressions><Expression name="pm">[AMPM_STATE] == 1</Expression></Expressions>
+          <Compare expression="pm">
+{part("PM")}
+          </Compare>
+          <Default>
+{part("AM")}
+          </Default>
+        </Condition>"""
+
+
+def by_hour_format(clock_24h, clock_12h, marker):
+    return f"""          <Condition>
+            <Expressions><Expression name="is_12h">[CONFIGURATION.{HOUR_CONFIG}] == "12h"</Expression></Expressions>
+            <Compare expression="is_12h">
+              <Group {a(name="time_12h", x=0, y=0, width=SIZE, height=SIZE)}>
+{shift_right(clock_12h, 8)}
+{shift_right(marker, 8)}
+              </Group>
+            </Compare>
+            <Default>
+{shift_right(clock_24h, 6)}
+            </Default>
+          </Condition>"""
+
+
 def time_and_seconds():
+    # Marker position. Ring: level with the middle of the digits, between the
+    # rotated labels of the two right-hand arcs; the widest 12 h time (10:00)
+    # ends at x=364. Digits: above the seconds, level with the top of HH:mm.
+    ring = by_hour_format(clock_hhmm("24"), clock_hhmm("12"), ampm_marker(374, 224))
+    digits = by_hour_format(clock_hhmmss("24"), clock_hhmmss("12"),
+                            ampm_marker(320 + DIGITS_12H_DX, 199))
     return f"""    <ListConfiguration {a(id=SECONDS_CONFIG)}>
       <ListOption id="ring">
         <Group {a(name="time_ring_mode", x=0, y=0, width=SIZE, height=SIZE)}>
           <Variant mode="AMBIENT" target="alpha" value="0"/>
 {seconds_ring()}
-{clock_hhmm()}
+{ring}
         </Group>
       </ListOption>
       <ListOption id="digits">
         <Group {a(name="time_digits_mode", x=0, y=0, width=SIZE, height=SIZE)}>
           <Variant mode="AMBIENT" target="alpha" value="0"/>
-{clock_hhmmss()}
+{digits}
         </Group>
       </ListOption>
     </ListConfiguration>"""
@@ -430,6 +508,48 @@ def active_group():
     </Group>"""
 
 
+def ambient_clock(font, hour_format, x=15, width=420):
+    return f"""<DigitalClock {a(x=0, y=0, width=SIZE, height=SIZE)}>
+  <TimeText {a(format="hh:mm", hourFormat=hour_format, align="CENTER", x=x, y=175, width=width, height=AOD_CELL_H + 4)}>
+    <BitmapFont {a(family=font, size=AOD_CELL_H, color=AOD_COLOR)}/>
+  </TimeText>
+</DigitalClock>"""
+
+
+def ambient_clock_12h():
+    # 12 h without a leading zero, built only from what the offload checker
+    # accepts (see ambient_group()). "h:mm" is rejected, and after a rejection
+    # the runtime drops offload until the face is loaded again, so it would
+    # cost the 24 h setting its offload too. Instead:
+    #   1. a clock with a font that has only the 0 draws all the zeros,
+    #   2. a black rectangle covers the cell of the hour's tens digit,
+    #   3. a clock with a font without the 0 draws all the other characters.
+    # The tens digit of a 12 h hour is 0 or 1, so the only zero under the
+    # rectangle is the leading one. The checker allows two clocks with one hour
+    # and one minute each, and what is between them is a frozen bitmap.
+    # hh_10 and hh_1 are no way out: the runtime ignores hourFormat for them
+    # when it draws the clock itself, and offloads hh_1 one cell too far right.
+    #
+    # The position cannot depend on the hour, so the line is shifted to put
+    # one-digit hours as far right of centre as two-digit hours are left of it
+    # (at most 24 px).
+    shift = -23
+    width = 360
+    x = round(C - width / 2) + shift
+    text_x = round(C - (4 * AOD_DIGIT_W + AOD_COLON_W) / 2) + shift
+    margin = 4
+    mask_w, mask_h = AOD_DIGIT_W + margin, AOD_CELL_H + 2 * margin
+    return f"""<Group {a(name="ambient_12h", x=0, y=0, width=SIZE, height=SIZE)}>
+{shift_right(ambient_clock(AOD_FONT_ZERO, "12", x, width), 2)}
+  <PartDraw {a(x=text_x - margin, y=173, width=mask_w, height=mask_h)}>
+    <Rectangle {a(x=0, y=0, width=mask_w, height=mask_h)}>
+      <Fill color="#FF000000"/>
+    </Rectangle>
+  </PartDraw>
+{shift_right(ambient_clock(AOD_FONT_NO_ZERO, "12", x, width), 2)}
+</Group>"""
+
+
 def ambient_group():
     # The AOD time is a DigitalClock with a bitmap font, so that Samsung's
     # runtime can hand it to the display offload hardware (the watch then
@@ -453,11 +573,14 @@ def ambient_group():
     # top edge of the screen until then.
     return f"""    <Group {a(name="ambient", x=0, y=0, width=SIZE, height=SIZE, alpha=0)}>
       <Variant mode="AMBIENT" target="alpha" value="255"/>
-      <DigitalClock {a(x=0, y=0, width=SIZE, height=SIZE)}>
-        <TimeText {a(format="hh:mm", hourFormat="24", align="CENTER", x=15, y=175, width=420, height=AOD_CELL_H + 4)}>
-          <BitmapFont {a(family=AOD_FONT, size=AOD_CELL_H, color=AOD_COLOR)}/>
-        </TimeText>
-      </DigitalClock>
+      <ListConfiguration {a(id=HOUR_CONFIG)}>
+        <ListOption id="24h">
+{shift_right(ambient_clock(AOD_FONT, "24"), 10)}
+        </ListOption>
+        <ListOption id="12h">
+{shift_right(ambient_clock_12h(), 10)}
+        </ListOption>
+      </ListConfiguration>
     </Group>"""
 
 
